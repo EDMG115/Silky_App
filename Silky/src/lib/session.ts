@@ -5,8 +5,6 @@ export const session = {
   points: 175,
   nextLevel: 250,
   progress: 70,
-  battery: 78,
-  ping: 42,
 }
 
 export const navItems = [

@@ -1,10 +1,25 @@
 <script setup lang="ts">
+import { computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { navItems, session } from '@/lib/session'
+import { connect, robot } from '@/lib/robot'
 import silkyLogo from '@/assets/silky-logo.png'
 import PixelIcon from '@/components/PixelIcon.vue'
 
 const route = useRoute()
+
+const link = computed(() => {
+  if (robot.state === 'online')
+    return { cls: 'is-ok', led: 'is-ok is-blink', text: `WiFi · ${robot.ping ?? '—'} ms` }
+  if (robot.state === 'connecting') return { cls: 'is-warn', led: 'is-warn is-blink', text: 'Conectando…' }
+  return { cls: 'is-warn', led: 'is-warn', text: 'Sin robot' }
+})
+
+// Intento silencioso al abrir la app: si la computadora ya está en la red
+// del robot, queda conectada sin pasar por «Conexión».
+onMounted(() => {
+  if (robot.state === 'offline') void connect()
+})
 </script>
 
 <template>
@@ -44,10 +59,10 @@ const route = useRoute()
           <h1>{{ route.meta.title }}</h1>
         </div>
         <div class="topbar__status">
-          <span class="px-chip is-ok">
-            <span class="led is-ok is-blink" />WiFi · {{ session.ping }} ms
-          </span>
-          <span class="px-chip"><PixelIcon name="battery-2" />{{ session.battery }}%</span>
+          <RouterLink to="/conexion" class="px-chip" :class="link.cls">
+            <span class="led" :class="link.led" />{{ link.text }}
+          </RouterLink>
+          <span class="px-chip"><PixelIcon name="android" />{{ robot.host }}</span>
           <span class="px-chip is-silk"><PixelIcon name="coin" />{{ session.points }} pts</span>
         </div>
       </header>

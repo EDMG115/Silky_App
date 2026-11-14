@@ -150,6 +150,9 @@
     -2px 0 0 var(--edge),
     2px 0 0 var(--edge);
 }
+a.px-chip {
+  text-decoration: none;
+}
 .px-chip.is-silk {
   background: var(--silk-lo);
   box-shadow:
@@ -293,6 +296,62 @@
   background: var(--silk);
   color: var(--paper);
 }
+/* Versión interactiva: botones en lugar de spans */
+.px-seg button {
+  font-family: var(--f-display);
+  font-size: var(--fs-label);
+  padding: var(--space-2) var(--space-3);
+  color: var(--mute);
+  background: var(--ink-3);
+  border: 0;
+  cursor: pointer;
+}
+.px-seg button + button {
+  border-left: 3px solid var(--ink);
+}
+.px-seg button.is-on {
+  background: var(--silk);
+  color: var(--paper);
+}
+.px-seg button:focus-visible,
+.px-switch:focus-visible,
+.px-range:focus-visible {
+  outline: 2px solid var(--paper);
+  outline-offset: 3px;
+}
+
+/* Deslizador nativo con el aspecto de .px-slider__track */
+.px-range {
+  flex: 1;
+  height: 8px;
+  margin: 7px 2px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: linear-gradient(90deg, var(--silk) calc(var(--val) * 1%), var(--ink-3) 0);
+  box-shadow:
+    0 -2px 0 var(--edge),
+    0 2px 0 var(--edge),
+    -2px 0 0 var(--edge),
+    2px 0 0 var(--edge);
+  cursor: pointer;
+}
+.px-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 22px;
+  border: 0;
+  border-radius: 0;
+  background: var(--paper);
+  box-shadow: inset -3px -3px 0 #b9b5ad;
+}
+.px-range::-moz-range-thumb {
+  width: 16px;
+  height: 22px;
+  border: 0;
+  border-radius: 0;
+  background: var(--paper);
+  box-shadow: inset -3px -3px 0 #b9b5ad;
+}
 
 .px-slider {
   display: flex;
@@ -339,6 +398,10 @@
   width: 18px;
   height: 18px;
   background: var(--mute);
+}
+button.px-switch {
+  border: 0;
+  cursor: pointer;
 }
 .px-switch.is-on {
   background: var(--silk-lo);
