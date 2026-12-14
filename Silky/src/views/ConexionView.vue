@@ -23,11 +23,6 @@ const since = computed(() => {
   const min = Math.floor((now.value - robot.connectedAt) / 60000)
   return min < 1 ? 'desde hace un momento' : `desde hace ${min} min`
 })
-const uptime = computed(() => {
-  if (!robot.uptimeMs) return '—'
-  const min = Math.floor(robot.uptimeMs / 60000)
-  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`
-})
 
 const stats = computed(() => {
   const ok = pings.value.filter((p): p is number => p !== null)
@@ -147,12 +142,8 @@ onBeforeUnmount(() => window.clearInterval(clock))
       <dl class="kv is-list">
         <dt><span class="method-tag">POST</span></dt>
         <dd>/api/command — movimiento, poses y caras</dd>
-        <dt><span class="method-tag">POST</span></dt>
-        <dd>/api/oled — mapa de bits 128×64</dd>
         <dt><span class="method-tag">GET</span></dt>
-        <dd>/api/status — comando y cara actuales</dd>
-        <dt><span class="method-tag">GET</span></dt>
-        <dd>/api/ping — prueba de latencia</dd>
+        <dd>/api/status — comando y cara actuales (también mide la latencia)</dd>
       </dl>
       <div class="px-btn-row">
         <button class="px-btn" type="button" :disabled="robot.state === 'connecting'" @click="doConnect">
@@ -162,9 +153,10 @@ onBeforeUnmount(() => window.clearInterval(clock))
           <PixelIcon name="info-box" />Ver /api/status
         </button>
       </div>
-      <p v-if="online && !robot.oled" class="warn">
-        El firmware no incluye SilkyOled: los movimientos y caras funcionan, pero no se pueden enviar
-        imágenes ni texto. Compila el firmware con SilkyOled.cpp.
+      <p v-if="online && robot.blind" class="warn">
+        Modo a ciegas: el firmware no envía cabeceras CORS y el navegador no deja leer sus
+        respuestas. Los comandos llegan, pero no se ve el estado del robot y la duración de cada
+        pose se estima. Abre la app con «npm run dev» para leerlo todo (pasa por el proxy).
       </p>
     </section>
   </div>
@@ -207,7 +199,7 @@ onBeforeUnmount(() => window.clearInterval(clock))
       <h2><PixelIcon name="monitor" />Dispositivo</h2>
       <dl class="kv">
         <dt>Firmware</dt>
-        <dd>Sesame{{ robot.oled ? ' + SilkyOled' : '' }}</dd>
+        <dd>Sesame (sesame-firmware-main)</dd>
         <dt>Pantalla</dt>
         <dd>SSD1306 · 128 × 64 · I²C 0x3C</dd>
         <dt>Comando actual</dt>
@@ -218,8 +210,6 @@ onBeforeUnmount(() => window.clearInterval(clock))
         <dd>{{ robot.status?.apIP ?? '—' }}</dd>
         <dt>Latencia</dt>
         <dd>{{ robot.ping !== null ? `${robot.ping} ms` : '—' }}</dd>
-        <dt>Encendido</dt>
-        <dd>{{ uptime }}</dd>
       </dl>
     </section>
     <section class="px-box px-card" aria-label="Registro">

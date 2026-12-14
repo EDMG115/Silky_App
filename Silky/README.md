@@ -4,13 +4,23 @@ App web (Vue 3 + Vite) para programar con bloques al robot Silky (firmware Sesam
 
 ## Conectar con el robot
 
-1. Enciende el robot: crea la red WiFi **`Sesame-Controller`** (clave `12345678`).
+1. Enciende el robot: crea la red WiFi **`Silky-Controller`** (clave `carrier04`).
 2. Une la computadora a esa red.
 3. Abre la app (`npm run dev` → http://localhost:5173). Se conecta sola a `192.168.4.1`;
    si no, ve a **Conexión** y pulsa *Conectar*.
 
-El robot necesita el firmware con `code/SilkyOled.cpp` (activa CORS y la ruta `/api/oled`).
-Sin él, el navegador no puede leer las respuestas del robot.
+El robot usa el firmware de `code/sesame-firmware-main` tal cual (la app se adapta a él):
+
+- Rutas: `GET /api/status` y `POST /api/command` (`{"command": …}` o `{"face": …}`).
+- El firmware **no envía CORS**. Con `npm run dev` las peticiones pasan por el proxy de Vite
+  (`/robot` → `http://192.168.4.1`) y todo funciona. Servida de otra forma, la app entra en
+  *modo a ciegas*: los comandos llegan (`no-cors`), pero no se lee `/api/status` y la duración
+  de las poses se estima.
+- La pantalla solo muestra las caras de `face-bitmaps.h`: no hay forma de enviarle imágenes
+  ni texto. Esos bloques ya no están en la paleta (los programas viejos los corren solo en la
+  vista previa).
+- Si cambia `face-bitmaps.h`, regenera las caras de la app con
+  `node scripts/extract-faces.mjs`.
 
 La app debe servirse por **http** (localhost o la red local): una página https no puede
 hablar con `http://192.168.4.1` (contenido mixto).
@@ -18,8 +28,9 @@ hablar con `http://192.168.4.1` (contenido mixto).
 ## Módulos
 
 - `src/lib/robot.ts` — cliente HTTP del robot (estado, comandos, latencia, registro).
-- `src/lib/oled.ts` — conversión de imagen / texto a mapa de bits SSD1306 de 1024 bytes.
-- `src/lib/faces.ts` — caras del firmware y galería de imágenes (localStorage).
+- `src/lib/oled.ts` — mapas de bits SSD1306 de 1024 bytes (vista previa).
+- `src/lib/faces.ts` — caras del firmware (catálogo, fps) y galería local de imágenes.
+- `src/lib/firmware-faces.ts` — mapas de bits extraídos de `face-bitmaps.h` (generado).
 - `src/lib/blockly/silky-blocks.ts` — tema, bloques, paleta y generador de código.
 - `src/lib/blockly/runtime.ts` — ejecuta el programa (con robot o en simulación).
 
@@ -29,7 +40,7 @@ hablar con `http://192.168.4.1` (contenido mixto).
 |-------------|---------|
 | Eventos     | al iniciar |
 | Movimiento  | caminar adelante/atrás N s · girar N s · hacer (saludar, bailar…) · ponerse de pie / descansar · esperar · detener |
-| Cara        | mostrar cara · mostrar texto · mostrar imagen (galería) |
+| Cara        | mostrar cara (caras del firmware) |
 | Sensores    | segundos desde el inicio |
 | Lógica      | si / si no · comparar · y/o · no · verdadero/falso |
 | Ciclos      | repetir N veces · mientras |

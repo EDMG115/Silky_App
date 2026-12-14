@@ -31,7 +31,7 @@ const router = createRouter({
       path: '/imagenes',
       name: 'imagenes',
       component: ImagenesView,
-      meta: { title: 'Imágenes para la cara', eyebrow: 'Módulo · Cara OLED' },
+      meta: { title: 'Caras del robot', eyebrow: 'Módulo · Cara OLED' },
     },
     {
       path: '/puntuacion',

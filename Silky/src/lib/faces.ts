@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 import type { FaceName } from '@/lib/pixel-art'
 import { OLED_BYTES, bitmapToDataUrl, bitmapToHex, hexToBitmap } from '@/lib/oled'
+import { FIRMWARE_FACE_FRAMES } from '@/lib/firmware-faces'
 
 /**
  * Caras que ya trae el firmware (face-bitmaps.h). `id` es el nombre que entiende
@@ -21,6 +22,83 @@ export const ROBOT_FACES: Array<{ id: string; label: string; preview: FaceName }
 
 export function facePreview(robotFace: string): FaceName {
   return ROBOT_FACES.find((f) => f.id === robotFace)?.preview ?? 'normal'
+}
+
+/* ------------------------------------------------------------------ */
+/*  Caras reales del firmware (mapas de bits de face-bitmaps.h)        */
+/* ------------------------------------------------------------------ */
+
+/** Cuadros por segundo de cada cara, igual que faceFpsEntries del firmware. */
+const FACE_FPS: Record<string, number> = { point: 5, dead: 2, idle_blink: 7 }
+export const faceFps = (id: string) => FACE_FPS[id] ?? 1
+
+export interface FirmwareFace {
+  id: string
+  label: string
+}
+
+export const FACE_GROUPS: Array<{ title: string; hint: string; faces: FirmwareFace[] }> = [
+  {
+    title: 'Expresiones',
+    hint: 'Las mismas del bloque «mostrar cara».',
+    faces: ROBOT_FACES.filter((f) => f.id !== 'idle'),
+  },
+  {
+    title: 'Hablando',
+    hint: 'Variante con la boca abierta de cada expresión.',
+    faces: [
+      ['talk_happy', 'feliz'],
+      ['talk_sad', 'triste'],
+      ['talk_angry', 'enojada'],
+      ['talk_surprised', 'sorprendida'],
+      ['talk_sleepy', 'dormida'],
+      ['talk_love', 'enamorada'],
+      ['talk_excited', 'emocionada'],
+      ['talk_confused', 'confundida'],
+      ['talk_thinking', 'pensando'],
+    ].map(([id, label]) => ({ id: id!, label: label! })),
+  },
+  {
+    title: 'Reposo',
+    hint: 'Las que usa el robot cuando está quieto.',
+    faces: [
+      { id: 'idle', label: 'normal' },
+      { id: 'idle_blink', label: 'parpadeo' },
+      { id: 'rest', label: 'descansando' },
+    ],
+  },
+  {
+    title: 'De los movimientos',
+    hint: 'El robot las pone solo al hacer cada pose.',
+    faces: [
+      ['walk', 'caminar'],
+      ['wave', 'saludar'],
+      ['dance', 'bailar'],
+      ['swim', 'nadar'],
+      ['point', 'señalar'],
+      ['pushup', 'lagartijas'],
+      ['bow', 'reverencia'],
+      ['cute', 'tierna'],
+      ['freaky', 'rara'],
+      ['worm', 'gusano'],
+      ['shake', 'sacudirse'],
+      ['shrug', 'encogerse'],
+      ['dead', 'desmayada'],
+      ['crab', 'cangrejo'],
+    ].map(([id, label]) => ({ id: id!, label: label! })),
+  },
+]
+
+const frameCache = new Map<string, string[]>()
+
+/** Cuadros de la cara como data URLs (vacío si el firmware no la tiene). */
+export function firmwareFaceFrames(id: string): string[] {
+  let urls = frameCache.get(id)
+  if (!urls) {
+    urls = (FIRMWARE_FACE_FRAMES[id] ?? []).map((hex) => bitmapToDataUrl(hexToBitmap(hex)))
+    frameCache.set(id, urls)
+  }
+  return urls
 }
 
 /* ------------------------------------------------------------------ */

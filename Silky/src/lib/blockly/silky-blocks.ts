@@ -16,39 +16,60 @@ Blockly.setLocale(Es as unknown as { [key: string]: string })
 /*  Tema                                                               */
 /* ------------------------------------------------------------------ */
 
-const style = (p: string, s: string, t: string) => ({
+// Colores con buen contraste sobre el fondo oscuro del editor (#11132a) y
+// con texto blanco legible. Secundario = más claro, terciario = borde oscuro.
+const mix = (hex: string, to: number, amt: number) =>
+  '#' +
+  [1, 3, 5]
+    .map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - amt) + to * amt))
+    .map((v) => v.toString(16).padStart(2, '0'))
+    .join('')
+const style = (p: string) => ({
   colourPrimary: p,
-  colourSecondary: s,
-  colourTertiary: t,
+  colourSecondary: mix(p, 255, 0.3),
+  colourTertiary: mix(p, 0, 0.35),
 })
+
+const COLORS = {
+  evento: '#c8811b',
+  movimiento: '#d1495b',
+  expresion: '#c2489a',
+  sensor: '#1f9aa8',
+  loop: '#3c9a5f',
+  logic: '#4a78d0',
+  math: '#6a5fd0',
+  text: '#5f8aa8',
+  variable: '#c0673a',
+  procedure: '#8f52c8',
+}
 
 export const silkyTheme = Blockly.Theme.defineTheme('silky', {
   name: 'silky',
   base: Blockly.Themes.Classic,
   blockStyles: {
-    evento_blocks: style('#23263f', '#34385a', '#efece6'),
-    movimiento_blocks: style('#ad3043', '#d4566a', '#6b1a28'),
-    expresion_blocks: style('#93395f', '#b85a83', '#5a1f3a'),
-    sensor_blocks: style('#5d6283', '#7a80a6', '#3a3e5e'),
-    loop_blocks: style('#7c2232', '#a03447', '#4d1420'),
-    logic_blocks: style('#4b4f6e', '#6a6f94', '#2f3248'),
-    math_blocks: style('#3e4260', '#585d86', '#272a40'),
-    text_blocks: style('#5d6283', '#7a80a6', '#3a3e5e'),
-    variable_blocks: style('#8a5a63', '#a87781', '#5a3940'),
-    variable_dynamic_blocks: style('#8a5a63', '#a87781', '#5a3940'),
-    procedure_blocks: style('#5a2d3a', '#7b4252', '#3a1b25'),
+    evento_blocks: style(COLORS.evento),
+    movimiento_blocks: style(COLORS.movimiento),
+    expresion_blocks: style(COLORS.expresion),
+    sensor_blocks: style(COLORS.sensor),
+    loop_blocks: style(COLORS.loop),
+    logic_blocks: style(COLORS.logic),
+    math_blocks: style(COLORS.math),
+    text_blocks: style(COLORS.text),
+    variable_blocks: style(COLORS.variable),
+    variable_dynamic_blocks: style(COLORS.variable),
+    procedure_blocks: style(COLORS.procedure),
   },
   categoryStyles: {
-    evento_category: { colour: '#efece6' },
-    movimiento_category: { colour: '#ad3043' },
-    expresion_category: { colour: '#93395f' },
-    sensor_category: { colour: '#5d6283' },
-    logic_category: { colour: '#4b4f6e' },
-    loop_category: { colour: '#7c2232' },
-    math_category: { colour: '#3e4260' },
-    text_category: { colour: '#5d6283' },
-    variable_category: { colour: '#8a5a63' },
-    procedure_category: { colour: '#5a2d3a' },
+    evento_category: { colour: COLORS.evento },
+    movimiento_category: { colour: COLORS.movimiento },
+    expresion_category: { colour: COLORS.expresion },
+    sensor_category: { colour: COLORS.sensor },
+    logic_category: { colour: COLORS.logic },
+    loop_category: { colour: COLORS.loop },
+    math_category: { colour: COLORS.math },
+    text_category: { colour: COLORS.text },
+    variable_category: { colour: COLORS.variable },
+    procedure_category: { colour: COLORS.procedure },
   },
   componentStyles: {
     workspaceBackgroundColour: '#11132a',
@@ -176,7 +197,7 @@ Blockly.common.defineBlocksWithJsonArray([
     inputsInline: true,
     ...statement,
     style: 'expresion_blocks',
-    tooltip: 'Escribe un texto o número en la pantalla OLED.',
+    tooltip: 'Solo vista previa: el firmware del robot no puede mostrar texto.',
   },
   // ---- Sensores
   {
@@ -200,7 +221,7 @@ Blockly.Blocks['silky_imagen'] = {
     this.setPreviousStatement(true)
     this.setNextStatement(true)
     this.setStyle('expresion_blocks')
-    this.setTooltip('Muestra en la OLED una imagen de tu galería.')
+    this.setTooltip('Solo vista previa: el firmware del robot no puede mostrar imágenes.')
   },
 }
 
@@ -239,13 +260,10 @@ export const toolbox: Blockly.utils.toolbox.ToolboxDefinition = {
       name: 'Cara',
       categorystyle: 'expresion_category',
       contents: [
+        // «mostrar texto» y «mostrar imagen» no están en la paleta: el firmware
+        // solo muestra sus propias caras. Siguen definidos para poder abrir
+        // programas viejos (corren solo en la vista previa).
         { kind: 'block', type: 'silky_cara' },
-        {
-          kind: 'block',
-          type: 'silky_texto',
-          inputs: { TEXT: { shadow: { type: 'text', fields: { TEXT: '¡Hola!' } } } },
-        },
-        { kind: 'block', type: 'silky_imagen' },
       ],
     },
     {
@@ -472,10 +490,7 @@ export const exampleProgram = {
             },
             DO0: {
               block: chain(
-                {
-                  type: 'silky_texto',
-                  inputs: { TEXT: { shadow: { type: 'text', fields: { TEXT: '¡Cuadrado!' } } } },
-                },
+                { type: 'silky_cara', fields: { FACE: 'excited' } },
                 { type: 'silky_esperar', inputs: { SECS: num(2) } },
                 { type: 'procedures_callnoreturn', extraState: { name: 'festejar' } },
               ),

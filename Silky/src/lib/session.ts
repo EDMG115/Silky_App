@@ -10,7 +10,7 @@ export const session = {
 export const navItems = [
   { to: '/editor', icon: 'code', label: 'Editor de bloques' },
   { to: '/retos', icon: 'flag', label: 'Retos' },
-  { to: '/imagenes', icon: 'image', label: 'Imágenes cara' },
+  { to: '/imagenes', icon: 'image', label: 'Caras' },
   { to: '/puntuacion', icon: 'trophy', label: 'Puntuación' },
   { to: '/conexion', icon: 'radio-signal', label: 'Conexión' },
 ] as const

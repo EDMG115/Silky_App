@@ -1,19 +1,31 @@
 /**
- * Cliente HTTP del robot (firmware Sesame + clase SilkyOled).
+ * Cliente HTTP del robot (firmware Sesame tal como está en code/sesame-firmware-main).
  *
- * El robot crea su propia red WiFi:  SSID "Sesame-Controller"  ·  clave "12345678"
+ * El robot crea su propia red WiFi:  SSID "Silky-Controller"  ·  clave "carrier04"
  * y responde en http://192.168.4.1 (puerto 80). La computadora debe unirse a esa
  * red antes de conectar desde la app.
  *
+ * Rutas del firmware que usa la app:
+ *   GET  /api/status   -> {"currentCommand","currentFace","networkConnected","apIP"[,"networkIP"]}
+ *   POST /api/command  -> {"command":"forward"} · {"command":"stop"} · {"face":"happy"}
+ *
+ * El firmware NO envía cabeceras CORS, así que el navegador no deja leer sus
+ * respuestas desde otra página:
+ *   - En desarrollo (`npm run dev`) las peticiones pasan por el proxy de Vite
+ *     (`/robot` -> http://192.168.4.1), que sí puede leerlas.
+ *   - Si no hay proxy, la app cae al modo "a ciegas": envía con `mode: 'no-cors'`.
+ *     Los comandos llegan y se ejecutan, pero no se puede leer /api/status, así
+ *     que la duración de cada pose se estima (POSE_MS).
+ *
  * Todas las peticiones POST usan `Content-Type: text/plain` para que el navegador
- * las trate como "peticiones simples" (sin preflight OPTIONS). El firmware lee el
- * cuerpo igual con `server.arg("plain")`.
+ * las trate como "peticiones simples" (sin preflight OPTIONS, que el firmware no
+ * contesta). El firmware lee el cuerpo igual con `server.arg("plain")`.
  */
 import { reactive } from 'vue'
 
 export const ROBOT_AP = {
-  ssid: 'Sesame-Controller',
-  password: '12345678',
+  ssid: 'Silky-Controller',
+  password: 'carrier04',
   ip: '192.168.4.1',
   mdns: 'sesame-robot.local',
 }
@@ -55,9 +67,11 @@ export const robot = reactive({
   error: '',
   ping: null as number | null,
   status: null as RobotStatus | null,
-  /** true si el firmware incluye SilkyOled (responde /api/ping). */
-  oled: false,
-  uptimeMs: 0,
+  /**
+   * true si el navegador no puede leer las respuestas del robot (sin CORS ni
+   * proxy). Los comandos se envían igual, pero no hay /api/status.
+   */
+  blind: false,
   connectedAt: 0,
   log: [] as LogEntry[],
 })
@@ -65,8 +79,19 @@ export const robot = reactive({
 let heartbeat = 0
 let failures = 0
 
+function cleanHost() {
+  return robot.host.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '')
+}
+
+/** true si las peticiones pasan por el proxy de Vite (solo en desarrollo). */
+function viaProxy() {
+  const host = cleanHost()
+  return import.meta.env.DEV && (host === ROBOT_AP.ip || host === ROBOT_AP.mdns) && robot.port === 80
+}
+
 function baseUrl() {
-  const host = robot.host.trim().replace(/^https?:\/\//, '').replace(/\/+$/, '')
+  if (viaProxy()) return '/robot'
+  const host = cleanHost()
   return robot.port && robot.port !== 80 ? `http://${host}:${robot.port}` : `http://${host}`
 }
 
@@ -94,51 +119,91 @@ interface RequestOptions {
   label?: string
 }
 
+const UNREACHABLE = 'No se pudo contactar al robot'
+const TIMED_OUT = 'Sin respuesta (tiempo agotado)'
+
+async function timedFetch(path: string, method: string, body: string | undefined, mode: RequestMode) {
+  const ctrl = new AbortController()
+  const timer = window.setTimeout(() => ctrl.abort(), TIMEOUT_MS)
+  try {
+    return await fetch(baseUrl() + path, {
+      method,
+      body,
+      mode,
+      headers: body !== undefined ? { 'Content-Type': 'text/plain' } : undefined,
+      signal: ctrl.signal,
+      cache: 'no-store',
+    })
+  } catch (err) {
+    throw new RobotError(ctrl.signal.aborted ? TIMED_OUT : UNREACHABLE, err instanceof TypeError ? -1 : 0)
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
+/**
+ * Hace una petición al robot. En modo a ciegas `data` es `null` (respuesta
+ * opaca: solo se sabe que el robot la recibió).
+ */
 async function request<T = unknown>(
   method: 'GET' | 'POST',
   path: string,
   opts: RequestOptions = {},
-): Promise<{ data: T; ms: number }> {
-  const ctrl = new AbortController()
-  const timer = window.setTimeout(() => ctrl.abort(), TIMEOUT_MS)
+): Promise<{ data: T | null; ms: number }> {
   const started = performance.now()
   const label = opts.label ?? `${method.padEnd(4)} ${path}`
   if (!opts.quiet) pushLog({ dir: 'out', text: label })
+  const elapsed = () => Math.round(performance.now() - started)
+
+  const proxied = viaProxy()
+  let res: Response | null = null
   try {
-    const res = await fetch(baseUrl() + path, {
-      method,
-      body: opts.body,
-      headers: opts.body !== undefined ? { 'Content-Type': 'text/plain' } : undefined,
-      signal: ctrl.signal,
-      cache: 'no-store',
-    })
-    const ms = Math.round(performance.now() - started)
-    const text = await res.text()
-    let data: unknown = text
-    try {
-      data = JSON.parse(text)
-    } catch {
-      /* respuesta en texto plano ("OK") */
+    if (robot.blind && !proxied) {
+      await timedFetch(path, method, opts.body, 'no-cors')
+      const ms = elapsed()
+      if (!opts.quiet) pushLog({ dir: 'in', text: 'enviado (respuesta no legible)', ms })
+      return { data: null, ms }
     }
-    if (!res.ok) {
-      const msg =
-        typeof data === 'object' && data && 'error' in data
+    try {
+      res = await timedFetch(path, method, opts.body, 'cors')
+    } catch (err) {
+      // TypeError sin proxy: puede ser que el robot sí respondió pero sin CORS.
+      // Solo se reintenta en GET para no repetir un comando que ya llegó.
+      if (!(err instanceof RobotError) || err.status !== -1 || proxied || method !== 'GET') throw err
+      await timedFetch(path, method, opts.body, 'no-cors')
+      robot.blind = true
+      const ms = elapsed()
+      pushLog({ dir: 'in', text: 'respuesta no legible: el firmware no envía CORS (modo a ciegas)', ms })
+      return { data: null, ms }
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : UNREACHABLE
+    if (!opts.quiet) pushLog({ dir: 'err', text: msg })
+    throw err instanceof RobotError ? err : new RobotError(msg)
+  }
+
+  const ms = elapsed()
+  const text = await res.text()
+  let data: unknown = text
+  try {
+    data = JSON.parse(text)
+  } catch {
+    /* respuesta en texto plano ("OK") */
+  }
+  if (!res.ok) {
+    // El firmware solo responde 200/400/405/404; un 5xx viene del proxy de Vite
+    // cuando el robot no está en la red.
+    const msg =
+      res.status >= 500
+        ? UNREACHABLE
+        : typeof data === 'object' && data && 'error' in data
           ? String((data as { error: unknown }).error)
           : `HTTP ${res.status}`
-      if (!opts.quiet) pushLog({ dir: 'err', text: `${res.status}  ${msg}`, ms })
-      throw new RobotError(msg, res.status)
-    }
-    if (!opts.quiet) pushLog({ dir: 'in', text: `${res.status}  ${text.slice(0, 80)}`, ms })
-    return { data: data as T, ms }
-  } catch (err) {
-    if (err instanceof RobotError) throw err
-    const msg =
-      ctrl.signal.aborted ? 'Sin respuesta (tiempo agotado)' : 'No se pudo contactar al robot'
-    if (!opts.quiet) pushLog({ dir: 'err', text: msg })
-    throw new RobotError(msg)
-  } finally {
-    window.clearTimeout(timer)
+    if (!opts.quiet) pushLog({ dir: 'err', text: `${res.status}  ${msg}`, ms })
+    throw new RobotError(msg, res.status)
   }
+  if (!opts.quiet) pushLog({ dir: 'in', text: `${res.status}  ${text.slice(0, 80)}`, ms })
+  return { data: data as T, ms }
 }
 
 /* ------------------------------------------------------------------ */
@@ -148,6 +213,7 @@ async function request<T = unknown>(
 export function setHost(host: string, port = 80) {
   robot.host = host.trim() || ROBOT_AP.ip
   robot.port = Number.isFinite(port) && port > 0 ? port : 80
+  robot.blind = false
   try {
     localStorage.setItem(HOST_KEY, robot.host)
   } catch {
@@ -155,36 +221,19 @@ export function setHost(host: string, port = 80) {
   }
 }
 
-export async function fetchStatus(quiet = false): Promise<RobotStatus> {
+/** Lee /api/status. Devuelve `null` en modo a ciegas. */
+export async function fetchStatus(quiet = false): Promise<RobotStatus | null> {
   const { data, ms } = await request<RobotStatus>('GET', '/api/status', { quiet })
   robot.status = data
   robot.ping = ms
   return data
 }
 
-/** Mide la latencia. Usa /api/ping (SilkyOled) o, si no existe, /api/status. */
+/** Mide la latencia con /api/status (el firmware no tiene ruta de ping). */
 export async function ping(quiet = true): Promise<number> {
-  if (robot.oled) {
-    const { data, ms } = await request<{ uptime?: number }>('GET', '/api/ping', { quiet })
-    if (typeof data.uptime === 'number') robot.uptimeMs = data.uptime
-    robot.ping = ms
-    return ms
-  }
   const { ms } = await request('GET', '/api/status', { quiet })
   robot.ping = ms
   return ms
-}
-
-async function detectOled() {
-  try {
-    const { data } = await request<{ oled?: boolean; uptime?: number }>('GET', '/api/ping', {
-      quiet: true,
-    })
-    robot.oled = Boolean(data.oled)
-    if (typeof data.uptime === 'number') robot.uptimeMs = data.uptime
-  } catch {
-    robot.oled = false
-  }
 }
 
 export async function connect(): Promise<boolean> {
@@ -193,7 +242,6 @@ export async function connect(): Promise<boolean> {
   robot.error = ''
   try {
     await fetchStatus()
-    await detectOled()
     robot.state = 'online'
     robot.connectedAt = Date.now()
     failures = 0
@@ -203,8 +251,7 @@ export async function connect(): Promise<boolean> {
     robot.state = 'offline'
     robot.status = null
     robot.ping = null
-    robot.error =
-      err instanceof Error ? err.message : 'No se pudo contactar al robot'
+    robot.error = err instanceof Error ? err.message : UNREACHABLE
     return false
   }
 }
@@ -266,6 +313,29 @@ export type PoseCommand =
   | 'stand'
   | 'rest'
 
+/**
+ * Duración aproximada de cada pose en el firmware (movement-sequences.h):
+ * suma de sus delayWithFace() más 20 ms por cada setServoAngle()
+ * (motorCurrentDelay). Se usa en simulación y en modo a ciegas.
+ */
+export const POSE_MS: Record<PoseCommand, number> = {
+  wave: 3700,
+  dance: 4400,
+  swim: 4200,
+  point: 2300,
+  pushup: 5800,
+  bow: 4300,
+  cute: 4300,
+  freaky: 3400,
+  worm: 4700,
+  shake: 4200,
+  shrug: 3200,
+  dead: 450,
+  crab: 4500,
+  stand: 200,
+  rest: 200,
+}
+
 export async function sendCommand(command: MoveCommand | PoseCommand | 'stop') {
   await request('POST', '/api/command', {
     body: JSON.stringify({ command }),
@@ -277,40 +347,50 @@ export async function stopRobot() {
   await sendCommand('stop')
 }
 
-/** Cambia la cara usando las animaciones que trae el firmware. */
+/**
+ * Cambia la cara usando las animaciones que trae el firmware (face-bitmaps.h).
+ *
+ * Un comando solo con "face" no saca al robot del reposo (no llama exitIdle()),
+ * y tras cualquier pose el parpadeo de reposo reemplaza la cara a los 3–7 s.
+ * Por eso la cara va junto con un comando que loop() no reconoce ("face"):
+ * handleApiCommand pone la cara y llama exitIdle() sin mover motores; luego
+ * "stop" deja currentCommand vacío otra vez.
+ */
 export async function setRobotFace(face: string) {
   await request('POST', '/api/command', {
-    body: JSON.stringify({ face }),
+    body: JSON.stringify({ face, command: 'face' }),
     label: `POST /api/command  cara=${face}`,
   })
-}
-
-/** Envía un mapa de bits SSD1306 de 1024 bytes (requiere SilkyOled). */
-export async function showBitmap(bitmap: Uint8Array) {
-  if (bitmap.length !== 1024) throw new RobotError('El mapa de bits debe medir 1024 bytes')
-  let hex = ''
-  for (const byte of bitmap) hex += byte.toString(16).padStart(2, '0')
-  await request('POST', '/api/oled', { body: hex, label: 'POST /api/oled  1024 bytes' })
-}
-
-export async function clearBitmap() {
-  await request('POST', '/api/oled/clear', { body: '' })
+  await request('POST', '/api/command', { body: JSON.stringify({ command: 'stop' }), quiet: true })
 }
 
 /**
  * Espera a que el robot termine la pose en curso (currentCommand vacío).
- * Se puede cancelar con `signal`.
+ * En modo a ciegas espera `fallbackMs`. Se puede cancelar con `signal`.
  */
-export async function waitUntilIdle(signal?: AbortSignal, timeoutMs = 30000) {
+export async function waitUntilIdle(signal?: AbortSignal, fallbackMs = 3000, timeoutMs = 30000) {
+  const pause = (ms: number) =>
+    new Promise<void>((resolve) => {
+      if (signal?.aborted) return resolve()
+      const t = window.setTimeout(done, ms)
+      function done() {
+        window.clearTimeout(t)
+        signal?.removeEventListener('abort', done)
+        resolve()
+      }
+      signal?.addEventListener('abort', done, { once: true })
+    })
+
+  if (robot.blind) return pause(fallbackMs)
   const started = Date.now()
   while (Date.now() - started < timeoutMs) {
     if (signal?.aborted) return
     try {
       const st = await fetchStatus(true)
-      if (!st.currentCommand) return
+      if (!st || !st.currentCommand) return
     } catch {
       /* un fallo aislado no corta la espera */
     }
-    await new Promise((r) => window.setTimeout(r, 350))
+    await pause(350)
   }
 }

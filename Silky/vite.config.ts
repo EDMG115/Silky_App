@@ -15,4 +15,13 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  server: {
+    proxy: {
+      '/robot': {
+        target: 'http://192.168.4.1',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/robot/, ''),
+      },
+    },
+  },
 })

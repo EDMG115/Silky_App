@@ -9,18 +9,17 @@
  */
 import { reactive } from 'vue'
 import {
-  clearBitmap,
+  POSE_MS,
   isOnline,
   robot as link,
   sendCommand,
   setRobotFace,
-  showBitmap,
   stopRobot,
   waitUntilIdle,
   type MoveCommand,
   type PoseCommand,
 } from '@/lib/robot'
-import { facePreview, findImage, ROBOT_FACES } from '@/lib/faces'
+import { facePreview, findImage, firmwareFaceFrames, ROBOT_FACES } from '@/lib/faces'
 import { bitmapToDataUrl, hexToBitmap, textToBitmap } from '@/lib/oled'
 import { POSES } from '@/lib/blockly/silky-blocks'
 import type { FaceName } from '@/lib/pixel-art'
@@ -51,7 +50,6 @@ const POSE_LABEL: Record<string, string> = {
   stand: 'ponerse de pie',
   rest: 'echarse a descansar',
 }
-const SIM_POSE_MS = 2500
 const MAX_SECONDS = 60
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
@@ -117,14 +115,23 @@ export function createRunner(hooks: RunnerHooks) {
 
   const live = () => !state.simulated && isOnline()
 
-  const showOnOled = async (bitmap: Uint8Array, label: string) => {
+  /**
+   * Vista previa: la misma cara que pone el firmware. Caminar y girar usan
+   * "walk", cada pose la suya y al terminar el robot vuelve a "idle".
+   */
+  const showFirmwareFace = (id: string, face: FaceName = 'normal') => {
+    const img = firmwareFaceFrames(id)[0] ?? firmwareFaceFrames('idle')[0]
+    state.preview = { face, img }
+  }
+
+  /**
+   * El firmware del robot solo muestra sus propias caras (face-bitmaps.h): no
+   * tiene ruta para recibir imágenes ni texto. Estos bloques se ven solo en la
+   * vista previa de la app.
+   */
+  const showPreviewOnly = (bitmap: Uint8Array, label: string) => {
     state.preview = { face: state.preview.face, img: bitmapToDataUrl(bitmap) }
-    if (!live()) return
-    if (!link.oled) {
-      log(`⚠ ${label}: el firmware no tiene SilkyOled (solo vista previa)`)
-      return
-    }
-    await showBitmap(bitmap)
+    if (live()) log(`⚠ ${label}: el robot no puede mostrarlo (solo vista previa)`)
   }
 
   /** API que ve el código generado como `robot`. */
@@ -152,7 +159,12 @@ export function createRunner(hooks: RunnerHooks) {
       const s = seconds(secs)
       state.instruction = `${MOVE_LABEL[dir] ?? dir} ${s} s`
       log(`→ ${state.instruction}`)
-      if (!live()) return sleep(s * 1000)
+      showFirmwareFace('walk')
+      if (!live()) {
+        await sleep(s * 1000)
+        showFirmwareFace('idle')
+        return
+      }
       await sendCommand(dir)
       moving = true
       try {
@@ -163,22 +175,32 @@ export function createRunner(hooks: RunnerHooks) {
       }
       // Tras "stop" el firmware se pone de pie (runStandPose), ~0.2 s.
       await sleep(250)
+      showFirmwareFace('idle')
     },
 
     async pose(name: PoseCommand) {
       state.instruction = POSE_LABEL[name] ?? name
       log(`→ ${state.instruction}`)
-      if (!live()) return sleep(name === 'stand' || name === 'rest' ? 400 : SIM_POSE_MS)
-      await sendCommand(name)
-      await sleep(150)
-      await waitUntilIdle(abort.signal)
+      const estimate = POSE_MS[name] ?? 3000
+      showFirmwareFace(name === 'stand' ? 'idle' : name)
+      if (live()) {
+        await sendCommand(name)
+        await sleep(150)
+        await waitUntilIdle(abort.signal, estimate)
+      } else {
+        await sleep(estimate)
+      }
       check()
+      // Al terminar, el firmware se pone de pie y entra en reposo (salvo
+      // descansar y hacerse el muerto, que se quedan con su cara).
+      if (name !== 'rest' && name !== 'dead') showFirmwareFace('idle')
     },
 
     async stop() {
       state.instruction = 'detener movimiento'
       log('→ detener')
       if (live()) await stopRobot()
+      showFirmwareFace('idle')
     },
 
     async wait(secs: unknown) {
@@ -191,7 +213,7 @@ export function createRunner(hooks: RunnerHooks) {
     async face(id: string) {
       const label = ROBOT_FACES.find((f) => f.id === id)?.label ?? id
       state.instruction = `cara ${label}`
-      state.preview = { face: facePreview(id) }
+      state.preview = { face: facePreview(id), img: firmwareFaceFrames(id)[0] }
       log(`→ mostrar cara ${label}`)
       if (live()) await setRobotFace(id)
     },
@@ -200,7 +222,7 @@ export function createRunner(hooks: RunnerHooks) {
       const text = typeof value === 'number' ? String(Math.round(value * 100) / 100) : String(value ?? '')
       state.instruction = `texto «${text}»`
       log(`→ mostrar texto «${text}»`)
-      await showOnOled(textToBitmap(text), 'mostrar texto')
+      showPreviewOnly(textToBitmap(text), 'mostrar texto')
     },
 
     async image(id: string) {
@@ -211,7 +233,7 @@ export function createRunner(hooks: RunnerHooks) {
       }
       state.instruction = `imagen ${item.name}`
       log(`→ mostrar imagen ${item.name}`)
-      await showOnOled(hexToBitmap(item.hex), 'mostrar imagen')
+      showPreviewOnly(hexToBitmap(item.hex), 'mostrar imagen')
     },
 
     elapsed() {
@@ -292,7 +314,6 @@ export function createRunner(hooks: RunnerHooks) {
 
   async function resetFace() {
     state.preview = { face: 'normal' }
-    if (isOnline() && link.oled) await clearBitmap().catch(() => {})
   }
 
   return { state, run, next, proceed, stop, resetFace }
